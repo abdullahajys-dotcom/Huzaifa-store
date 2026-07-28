@@ -1,38 +1,40 @@
 import { Product } from '../types';
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
-const DB_CACHE_KEY = 'huzaifa_store_realtime_db_v2';
+const DB_CACHE_KEY = 'huzaifa_store_worldwide_db_v3';
 const broadcastChannel = typeof window !== 'undefined' && 'BroadcastChannel' in window 
   ? new BroadcastChannel('huzaifa_realtime_products_channel') 
   : null;
 
 export class ProductService {
   private static subscribers: Set<(products: Product[]) => void> = new Set();
-  private static realtimeChannelInitialized = false;
+  private static pollingInterval: any = null;
+  private static lastHash: string = '';
 
   /**
-   * Subscribe to real-time product database updates.
+   * Subscribe to real-time product database updates worldwide.
+   * Uses 2-second background polling from server API so all devices see new posts automatically.
    */
   static subscribeToChanges(callback: (products: Product[]) => void): () => void {
     this.subscribers.add(callback);
 
-    // Initialize Supabase realtime channel once
-    if (!this.realtimeChannelInitialized && isSupabaseConfigured && supabase) {
-      this.realtimeChannelInitialized = true;
-      try {
-        supabase
-          .channel('public:products')
-          .on('postgres_changes', { event: '*', schema: 'public', table: 'products' }, async () => {
-            const freshProducts = await this.getProducts();
+    // Start background real-time sync loop if not already running
+    if (!this.pollingInterval) {
+      this.pollingInterval = setInterval(async () => {
+        try {
+          const freshProducts = await this.fetchFromServer();
+          const currentHash = JSON.stringify(freshProducts.map(p => ({ id: p.id, price: p.final_price, name: p.name, hidden: p.is_hidden, qty: p.quantity_available })));
+          
+          if (currentHash !== this.lastHash) {
+            this.lastHash = currentHash;
             this.notifySubscribers(freshProducts);
-          })
-          .subscribe();
-      } catch (err) {
-        console.warn('Supabase Realtime subscription error:', err);
-      }
+          }
+        } catch (err) {
+          // silent background poll failure
+        }
+      }, 2000);
     }
 
-    // Listen to cross-tab BroadcastChannel for instant local real-time sync
+    // Listen to cross-tab BroadcastChannel for immediate local tab sync
     if (broadcastChannel) {
       broadcastChannel.onmessage = async (event) => {
         if (event.data?.type === 'PRODUCTS_UPDATED') {
@@ -44,38 +46,40 @@ export class ProductService {
 
     return () => {
       this.subscribers.delete(callback);
+      if (this.subscribers.size === 0 && this.pollingInterval) {
+        clearInterval(this.pollingInterval);
+        this.pollingInterval = null;
+      }
     };
   }
 
   private static notifySubscribers(products: Product[]) {
     this.subscribers.forEach(cb => cb(products));
-    window.dispatchEvent(new Event('huzaifa_products_updated'));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('huzaifa_products_updated', { detail: products }));
+    }
   }
 
   /**
-   * Fetch products from real-time database or persistent cache.
-   * Only returns admin-posted products.
+   * Private helper to fetch products directly from backend server API.
    */
-  static async getProducts(): Promise<Product[]> {
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const { data, error } = await supabase
-          .from('products')
-          .select('*')
-          .order('created_at', { ascending: false });
-
-        if (!error && data) {
-          const formattedProducts: Product[] = data.map((item: any) => ({
+  private static async fetchFromServer(): Promise<Product[]> {
+    try {
+      const response = await fetch('/api/products', { cache: 'no-store' });
+      if (response.ok) {
+        const data = await response.json();
+        if (data.success && Array.isArray(data.products)) {
+          const products: Product[] = data.products.map((item: any) => ({
             id: item.id,
             name: item.name,
-            price: Number(item.price),
+            price: Number(item.price || 0),
             discount_percent: Number(item.discount_percent || 0),
-            final_price: Number(item.final_price || item.price),
+            final_price: Number(item.final_price || item.price || 0),
             quantity_available: Number(item.quantity_available || 0),
             short_description: item.short_description || '',
             description: item.description || '',
-            features: Array.isArray(item.features) ? item.features : (typeof item.features === 'string' ? JSON.parse(item.features) : []),
-            specifications: typeof item.specifications === 'object' ? item.specifications : (typeof item.specifications === 'string' ? JSON.parse(item.specifications) : {}),
+            features: Array.isArray(item.features) ? item.features : [],
+            specifications: typeof item.specifications === 'object' ? item.specifications : {},
             image_url: item.image_url || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?auto=format&fit=crop&w=800&q=80',
             category: item.category || 'General',
             is_featured: Boolean(item.is_featured),
@@ -83,28 +87,32 @@ export class ProductService {
             created_at: item.created_at || new Date().toISOString()
           }));
 
-          localStorage.setItem(DB_CACHE_KEY, JSON.stringify(formattedProducts));
-          return formattedProducts;
+          localStorage.setItem(DB_CACHE_KEY, JSON.stringify(products));
+          return products;
         }
-      } catch (err) {
-        console.warn('Supabase fetch error:', err);
       }
+    } catch (err) {
+      console.warn('Server fetch error:', err);
     }
 
-    // Fallback to real-time database memory/storage
+    // Fallback to local cache if offline or server restarting
     const cached = localStorage.getItem(DB_CACHE_KEY);
     if (cached) {
       try {
-        const items: Product[] = JSON.parse(cached);
-        // Filter out legacy hardcoded demo items if any existed previously
-        const adminOnlyItems = items.filter(p => !p.id.startsWith('prod-1') && !p.id.startsWith('prod-2') && !p.id.startsWith('prod-3') && !p.id.startsWith('prod-4') && !p.id.startsWith('prod-5') && !p.id.startsWith('prod-6'));
-        return adminOnlyItems;
+        return JSON.parse(cached);
       } catch {
-        // invalid cache
+        return [];
       }
     }
 
     return [];
+  }
+
+  /**
+   * Fetch products from real-time worldwide server database.
+   */
+  static async getProducts(): Promise<Product[]> {
+    return this.fetchFromServer();
   }
 
   /**
@@ -119,42 +127,36 @@ export class ProductService {
   }
 
   /**
-   * Add a new product posted by admin.
+   * Add a new product posted by admin worldwide.
    */
   static async addProduct(productData: Omit<Product, 'id' | 'created_at'>): Promise<Product> {
+    try {
+      const response = await fetch('/api/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(productData)
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        if (data.success && data.product) {
+          const freshList = await this.getProducts();
+          await this.syncRealtime(freshList);
+          return data.product;
+        }
+      }
+    } catch (err) {
+      console.error('Error sending product to server:', err);
+    }
+
+    // Local fallback creation if network fails
     const finalPrice = Math.round(productData.price * (1 - (productData.discount_percent || 0) / 100));
     const newProduct: Product = {
       ...productData,
-      id: `admin_post_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+      id: `prod_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       final_price: finalPrice,
       created_at: new Date().toISOString()
     };
-
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const { error } = await supabase.from('products').insert([{
-          id: newProduct.id,
-          name: newProduct.name,
-          price: newProduct.price,
-          discount_percent: newProduct.discount_percent,
-          final_price: newProduct.final_price,
-          quantity_available: newProduct.quantity_available,
-          short_description: newProduct.short_description,
-          description: newProduct.description,
-          features: newProduct.features,
-          specifications: newProduct.specifications,
-          image_url: newProduct.image_url,
-          category: newProduct.category,
-          is_featured: newProduct.is_featured,
-          is_hidden: newProduct.is_hidden,
-          created_at: newProduct.created_at
-        }]);
-
-        if (error) console.warn('Supabase insert error:', error.message);
-      } catch (err) {
-        console.warn('Supabase add error:', err);
-      }
-    }
 
     const current = await this.getProducts();
     const updated = [newProduct, ...current];
@@ -163,9 +165,29 @@ export class ProductService {
   }
 
   /**
-   * Edit an existing admin product.
+   * Edit an existing admin product worldwide.
    */
   static async updateProduct(id: string, updates: Partial<Product>): Promise<Product | null> {
+    try {
+      const response = await fetch(`/api/products/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        if (data.success && data.product) {
+          const freshList = await this.getProducts();
+          await this.syncRealtime(freshList);
+          return data.product;
+        }
+      }
+    } catch (err) {
+      console.error('Error updating product on server:', err);
+    }
+
+    // Local fallback update
     const current = await this.getProducts();
     const index = current.findIndex(p => p.id === id);
     if (index === -1) return null;
@@ -183,45 +205,30 @@ export class ProductService {
       final_price: finalPrice
     };
 
-    if (isSupabaseConfigured && supabase) {
-      try {
-        await supabase.from('products').update({
-          name: updatedProduct.name,
-          price: updatedProduct.price,
-          discount_percent: updatedProduct.discount_percent,
-          final_price: updatedProduct.final_price,
-          quantity_available: updatedProduct.quantity_available,
-          short_description: updatedProduct.short_description,
-          description: updatedProduct.description,
-          features: updatedProduct.features,
-          specifications: updatedProduct.specifications,
-          image_url: updatedProduct.image_url,
-          category: updatedProduct.category,
-          is_featured: updatedProduct.is_featured,
-          is_hidden: updatedProduct.is_hidden
-        }).eq('id', id);
-      } catch (err) {
-        console.warn('Supabase update error:', err);
-      }
-    }
-
     current[index] = updatedProduct;
     await this.syncRealtime(current);
     return updatedProduct;
   }
 
   /**
-   * Delete an admin product.
+   * Delete an admin product worldwide.
    */
   static async deleteProduct(id: string): Promise<boolean> {
-    if (isSupabaseConfigured && supabase) {
-      try {
-        await supabase.from('products').delete().eq('id', id);
-      } catch (err) {
-        console.warn('Supabase delete error:', err);
+    try {
+      const response = await fetch(`/api/products/${id}`, {
+        method: 'DELETE'
+      });
+
+      if (response.ok) {
+        const freshList = await this.getProducts();
+        await this.syncRealtime(freshList);
+        return true;
       }
+    } catch (err) {
+      console.error('Error deleting product on server:', err);
     }
 
+    // Local fallback delete
     const current = await this.getProducts();
     const filtered = current.filter(p => p.id !== id);
     await this.syncRealtime(filtered);

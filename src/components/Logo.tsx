@@ -43,7 +43,7 @@ export const Logo: React.FC<LogoProps> = ({
               Huzaifa<span className="text-emerald-700">Store</span>
             </span>
           </div>
-          <div className="font-['Amiri'] leading-none text-xs sm:text-sm font-bold flex items-center gap-1 -mt-0.5">
+          <div className="font-['Amiri'] leading-none text-xs sm:text-sm font-bold flex items-center gap-1.5 -mt-0.5" dir="ltr">
             <span className="text-amber-500">حذیفہ</span>
             <span className="text-red-600">سٹور</span>
           </div>

@@ -16,70 +16,19 @@ export const supabase = isSupabaseConfigured
   : null;
 
 /**
- * Uploads a base64 or blob file to Supabase Storage bucket 'product-images'.
- * If Supabase is not configured or fails, returns the base64 / blob URL directly.
+ * Uploads an image to the Express backend `/api/upload` or Supabase Storage.
+ * Ensures uploaded images are saved globally on the server and accessible worldwide.
  */
 export async function uploadProductImage(fileOrDataUrl: File | string, fileNamePrefix: string = 'product'): Promise<string> {
-  if (typeof fileOrDataUrl === 'string' && fileOrDataUrl.startsWith('data:')) {
-    // If Supabase is configured, convert base64 to blob and upload
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const response = await fetch(fileOrDataUrl);
-        const blob = await response.blob();
-        const ext = blob.type.split('/')[1] || 'jpeg';
-        const filePath = `products/${fileNamePrefix}_${Date.now()}.${ext}`;
+  let base64Data = '';
 
-        const { error } = await supabase.storage
-          .from('product-images')
-          .upload(filePath, blob, {
-            contentType: blob.type,
-            upsert: true,
-          });
-
-        if (error) {
-          console.warn('Supabase storage upload error, fallback to data URL:', error.message);
-          return fileOrDataUrl;
-        }
-
-        const { data: publicUrlData } = supabase.storage
-          .from('product-images')
-          .getPublicUrl(filePath);
-
-        return publicUrlData.publicUrl;
-      } catch (err) {
-        console.warn('Storage upload error:', err);
-        return fileOrDataUrl;
-      }
+  if (typeof fileOrDataUrl === 'string') {
+    if (fileOrDataUrl.startsWith('http://') || fileOrDataUrl.startsWith('https://') || fileOrDataUrl.startsWith('/uploads/')) {
+      return fileOrDataUrl;
     }
-    return fileOrDataUrl;
-  }
-
-  if (fileOrDataUrl instanceof File) {
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const ext = fileOrDataUrl.name.split('.').pop() || 'jpg';
-        const filePath = `products/${fileNamePrefix}_${Date.now()}.${ext}`;
-
-        const { error } = await supabase.storage
-          .from('product-images')
-          .upload(filePath, fileOrDataUrl, {
-            contentType: fileOrDataUrl.type,
-            upsert: true,
-          });
-
-        if (!error) {
-          const { data: publicUrlData } = supabase.storage
-            .from('product-images')
-            .getPublicUrl(filePath);
-          return publicUrlData.publicUrl;
-        }
-      } catch (err) {
-        console.warn('Supabase file upload error:', err);
-      }
-    }
-
-    // Fallback: convert file to Base64 Data URL
-    return new Promise((resolve, reject) => {
+    base64Data = fileOrDataUrl;
+  } else if (fileOrDataUrl instanceof File) {
+    base64Data = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result as string);
       reader.onerror = reject;
@@ -87,5 +36,25 @@ export async function uploadProductImage(fileOrDataUrl: File | string, fileNameP
     });
   }
 
-  return fileOrDataUrl;
+  // First try saving to Express Backend `/api/upload` for universal worldwide serving
+  if (base64Data) {
+    try {
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: base64Data, fileName: fileNamePrefix })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && data.url) {
+          return data.url;
+        }
+      }
+    } catch (err) {
+      console.warn('Backend image upload failed, falling back to base64 data:', err);
+    }
+    return base64Data;
+  }
+
+  return fileOrDataUrl as string;
 }
