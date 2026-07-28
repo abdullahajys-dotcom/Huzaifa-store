@@ -25,7 +25,8 @@ import {
 import { Product } from '../types';
 import { Logo } from './Logo';
 import { ImageCropperModal } from './ImageCropperModal';
-import { uploadProductImage, isSupabaseConfigured } from '../lib/supabase';
+import { uploadProductImage } from '../lib/supabase';
+import { isFirebaseConfigured } from '../lib/firebase';
 
 interface AdminDashboardProps {
   products: Product[];
@@ -304,13 +305,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <Database className="w-3.5 h-3.5 text-emerald-400" />
                 Database State:
               </span>
-              <span className={isSupabaseConfigured ? 'text-emerald-400' : 'text-emerald-400'}>
-                {isSupabaseConfigured ? 'Supabase Realtime DB' : 'Realtime DB Engine'}
+              <span className="text-emerald-400">
+                {isFirebaseConfigured ? 'Firebase Firestore (Live)' : 'Realtime DB Engine'}
               </span>
             </div>
             <p className="text-[10px] text-slate-400">
-              {isSupabaseConfigured 
-                ? 'Connected to live cloud storage.' 
+              {isFirebaseConfigured 
+                ? 'Connected to Firebase Firestore cloud database.' 
                 : 'Using cached storage engine.'}
             </p>
           </div>

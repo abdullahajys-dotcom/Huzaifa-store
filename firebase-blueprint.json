@@ -1,0 +1,27 @@
+{
+  "entities": {
+    "products": {
+      "title": "Products",
+      "description": "Products posted by admin for Huzaifa Store",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "price": { "type": "number" },
+        "discount_percent": { "type": "number" },
+        "final_price": { "type": "number" },
+        "quantity_available": { "type": "number" },
+        "short_description": { "type": "string" },
+        "description": { "type": "string" },
+        "features": { "type": "array", "items": { "type": "string" } },
+        "specifications": { "type": "object" },
+        "image_url": { "type": "string" },
+        "category": { "type": "string" },
+        "is_featured": { "type": "boolean" },
+        "is_hidden": { "type": "boolean" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["id", "name", "price"]
+    }
+  }
+}
