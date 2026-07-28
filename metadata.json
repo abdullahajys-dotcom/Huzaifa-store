@@ -1,0 +1,6 @@
+{
+  "name": "Huzaifa Store",
+  "description": "Premium E-Commerce platform for Huzaifa Store with automatic hero slider, WhatsApp order integration, real-time product management, and admin controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
